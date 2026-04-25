@@ -5,3 +5,5 @@ uploads/
 results/
 *.pt
 inventory.json
+datasets/
+runs/
