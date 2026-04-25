@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <title>Conteo e Inventario de Cajas</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      background: #f2f2f2;
+      padding: 20px;
+      margin: 0;
+    }
+
+    .container {
+      max-width: 760px;
+      margin: auto;
+      background: white;
+      padding: 20px;
+      border-radius: 12px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+    }
+
+    h1, h2, h3 {
+      margin-top: 0;
+    }
+
+    label {
+      display: block;
+      margin-top: 14px;
+      margin-bottom: 6px;
+      font-weight: bold;
+    }
+
+    input, button {
+      width: 100%;
+      box-sizing: border-box;
+      padding: 10px;
+      border-radius: 8px;
+      border: 1px solid #ccc;
+    }
+
+    button {
+      margin-top: 12px;
+      background: #0f172a;
+      color: white;
+      border: none;
+      cursor: pointer;
+      font-weight: bold;
+    }
+
+    button:hover {
+      opacity: 0.95;
+    }
+
+    button:disabled {
+      background: #94a3b8;
+      cursor: not-allowed;
+      opacity: 1;
+    }
+
+    .btn-green {
+      background: #166534;
+    }
+
+    .btn-red {
+      background: #991b1b;
+    }
+
+    .preview, .result, .inventory {
+      margin-top: 20px;
+      background: #f7f7f7;
+      padding: 15px;
+      border-radius: 10px;
+    }
+
+    img {
+      max-width: 100%;
+      border-radius: 8px;
+      margin-top: 12px;
+      display: block;
+    }
+
+    .row {
+      display: flex;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-top: 12px;
+    }
+
+    .row button {
+      flex: 1;
+      min-width: 220px;
+    }
+
+    .ok {
+      color: green;
+      font-weight: bold;
+    }
+
+    .warn {
+      color: #d97706;
+      font-weight: bold;
+    }
+
+    .error {
+      color: #b91c1c;
+      font-weight: bold;
+    }
+
+    .info {
+      color: #1d4ed8;
+      font-weight: bold;
+    }
+
+    ul {
+      padding-left: 18px;
+      margin-bottom: 0;
+    }
+
+    li {
+      margin-bottom: 6px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>Conteo, Validación e Inventario de Cajas</h1>
+
+    <label for="fileInput">Seleccionar imagen</label>
+    <input type="file" id="fileInput" accept="image/*" capture="environment">
+
+    <label for="expectedCount">Cantidad esperada</label>
+    <input type="number" id="expectedCount" min="1" value="3">
+
+    <button id="analyzeBtn">Analizar imagen</button>
+
+    <div class="preview" id="previewBox" style="display:none;">
+      <strong>Vista previa</strong>
+      <img id="previewImage" alt="Vista previa">
+    </div>
+
+    <div class="result" id="resultBox">
+      Esperando imagen para analizar.
+    </div>
+
+    <div class="inventory" id="inventoryBox">
+      <h2>Inventario</h2>
+      <p><strong>Stock actual:</strong> <span id="stockValue">0</span></p>
+
+      <div class="row">
+        <button id="inventoryInBtn" class="btn-green" disabled>Ingresar a inventario</button>
+        <button id="inventoryOutBtn" class="btn-red" disabled>Sacar de inventario</button>
+      </div>
+
+      <h3>Movimientos recientes</h3>
+      <ul id="movementsList"></ul>
+    </div>
+  </div>
+
+  <script>
+    const API_BASE = "http://127.0.0.1:8000";
+    const API_PREDICT = `${API_BASE}/predict`;
+    const API_INVENTORY = `${API_BASE}/inventory`;
+    const API_IN = `${API_BASE}/inventory/in`;
+    const API_OUT = `${API_BASE}/inventory/out`;
+
+    const fileInput = document.getElementById("fileInput");
+    const expectedCountInput = document.getElementById("expectedCount");
+    const analyzeBtn = document.getElementById("analyzeBtn");
+    const previewBox = document.getElementById("previewBox");
+    const previewImage = document.getElementById("previewImage");
+    const resultBox = document.getElementById("resultBox");
+
+    const stockValue = document.getElementById("stockValue");
+    const movementsList = document.getElementById("movementsList");
+    const inventoryInBtn = document.getElementById("inventoryInBtn");
+    const inventoryOutBtn = document.getElementById("inventoryOutBtn");
+
+    let selectedFile = null;
+    let lastDetectedCount = 0;
+
+    fileInput.addEventListener("change", (event) => {
+      const file = event.target.files[0];
+      if (!file) return;
+
+      selectedFile = file;
+      const objectUrl = URL.createObjectURL(file);
+
+      previewImage.src = objectUrl;
+      previewBox.style.display = "block";
+      resultBox.innerHTML = `<span class="info">Imagen cargada. Lista para analizar.</span>`;
+
+      inventoryInBtn.disabled = true;
+      inventoryOutBtn.disabled = true;
+      lastDetectedCount = 0;
+    });
+
+    async function loadInventory() {
+      try {
+        const response = await fetch(API_INVENTORY);
+        const data = await response.json();
+
+        stockValue.textContent = data.stock ?? 0;
+        movementsList.innerHTML = "";
+
+        const movements = (data.movements || []).slice().reverse().slice(0, 10);
+
+        if (movements.length === 0) {
+          movementsList.innerHTML = "<li>Sin movimientos registrados.</li>";
+          return;
+        }
+
+        for (const movement of movements) {
+          const li = document.createElement("li");
+          li.textContent = `${movement.action.toUpperCase()} - Cantidad: ${movement.quantity} - Stock: ${movement.stock}`;
+          movementsList.appendChild(li);
+        }
+      } catch (error) {
+        console.error(error);
+        movementsList.innerHTML = "<li>Error cargando inventario.</li>";
+      }
+    }
+
+    function resetUI() {
+      selectedFile = null;
+      lastDetectedCount = 0;
+
+      fileInput.value = "";
+      previewImage.src = "";
+      previewBox.style.display = "none";
+
+      resultBox.innerHTML = "Esperando imagen para analizar.";
+
+      inventoryInBtn.disabled = true;
+      inventoryOutBtn.disabled = true;
+
+      expectedCountInput.value = " ";
+    }
+
+    analyzeBtn.addEventListener("click", async () => {
+      if (!selectedFile) {
+        resultBox.innerHTML = `<span class="error">Debes seleccionar una imagen.</span>`;
+        return;
+      }
+
+      const expectedCount = expectedCountInput.value;
+      if (!expectedCount || Number(expectedCount) < 1) {
+        resultBox.innerHTML = `<span class="error">Ingresa una cantidad esperada válida.</span>`;
+        return;
+      }
+
+      const formData = new FormData();
+      formData.append("file", selectedFile);
+      formData.append("expected_count", expectedCount);
+
+      resultBox.innerHTML = `<span class="info">Analizando imagen...</span>`;
+      inventoryInBtn.disabled = true;
+      inventoryOutBtn.disabled = true;
+
+      try {
+        const response = await fetch(API_PREDICT, {
+          method: "POST",
+          body: formData
+        });
+
+        if (!response.ok) {
+          const errorText = await response.text();
+          throw new Error(errorText || "Error en la petición");
+        }
+
+        const data = await response.json();
+        lastDetectedCount = data.detected_count;
+
+        const statusClass = data.status === "correcto" ? "ok" : "warn";
+
+        resultBox.innerHTML = `
+          <p><strong>Cantidad esperada:</strong> ${data.expected_count}</p>
+          <p><strong>Cantidad detectada:</strong> ${data.detected_count}</p>
+          <p><strong>Estado:</strong> <span class="${statusClass}">${data.status}</span></p>
+          <p><strong>Diferencia:</strong> ${data.difference}</p>
+          <img src="${API_BASE}${data.annotated_image}" alt="Resultado anotado">
+        `;
+
+        inventoryInBtn.disabled = data.detected_count <= 0;
+        inventoryOutBtn.disabled = data.detected_count <= 0;
+      } catch (error) {
+        console.error(error);
+        resultBox.innerHTML = `<span class="error">Error conectando con backend: ${error.message}</span>`;
+      }
+    });
+
+    inventoryInBtn.addEventListener("click", async () => {
+      await applyInventoryAction(API_IN, "ingreso");
+    });
+
+    inventoryOutBtn.addEventListener("click", async () => {
+      await applyInventoryAction(API_OUT, "salida");
+    });
+
+    async function applyInventoryAction(url, actionName) {
+      if (lastDetectedCount <= 0) {
+        alert("Primero debes analizar una imagen válida.");
+        return;
+      }
+
+      try {
+        const response = await fetch(url, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            quantity: lastDetectedCount
+          })
+        });
+
+        const data = await response.json();
+
+        if (!response.ok) {
+          throw new Error(data.detail || `Error al registrar ${actionName}`);
+        }
+
+        alert(`Movimiento registrado: ${actionName} de ${data.quantity} cajas. Stock actual: ${data.stock}`);
+
+        await loadInventory();
+        resetUI();
+      } catch (error) {
+        console.error(error);
+        alert(error.message);
+      }
+    }
+
+    loadInventory();
+  </script>
+</body>
+</html>
